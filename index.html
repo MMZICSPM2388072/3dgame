@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>3D Car Game</title>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: 'Arial', sans-serif; }
+        canvas { display: block; }
+        .hud {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: #000;
+            font-size: 24px;
+            text-shadow: 1px 1px 2px rgba(255,255,255,0.7);
+        }
+        .overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-direction: column;
+            background-color: rgba(0, 0, 0, 0.5);
+            color: white;
+            text-align: center;
+            font-size: 48px;
+            text-shadow: 2px 2px 8px rgba(0,0,0,0.7);
+        }
+        #start-menu { display: flex; }
+        #game-over { display: none; }
+        #pause-menu { display: none; }
+        
+        .button {
+            padding: 15px 30px;
+            font-size: 28px;
+            cursor: pointer;
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            margin-top: 20px;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.3);
+        }
+        .button:disabled {
+            background-color: #9E9E9E;
+            cursor: not-allowed;
+        }
+
+        #mobile-controls {
+            display: none;
+            position: absolute;
+            bottom: 20px;
+            width: 100%;
+            justify-content: space-between;
+            z-index: 10;
+        }
+        .control-arrow {
+            width: 70px;
+            height: 70px;
+            background-color: rgba(0, 0, 0, 0.4);
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 40px;
+            color: white;
+            user-select: none;
+        }
+        #left-arrow { margin-left: 30px; }
+        #right-arrow { margin-right: 30px; }
+
+        @media (max-width: 768px), (pointer: coarse) {
+            #mobile-controls { display: flex; }
+        }
+    </style>
+</head>
+<body>
+    <div id="score" class="hud">Score: 0</div>
+    <div id="start-menu" class="overlay">
+        <h1>3D Car Game</h1>
+        <button id="start-button" class="button" disabled>Loading Assets...</button>
+    </div>
+    <div id="game-over" class="overlay">
+        <div>Game Over</div>
+        <div id="final-score"></div>
+        <button id="restart-button" class="button">Start Game Again</button>
+    </div>
+    <div id="pause-menu" class="overlay">
+        <div>Paused</div>
+        <button id="resume-button" class="button">Resume</button>
+    </div>
+    <div id="mobile-controls">
+        <div id="left-arrow" class="control-arrow">&larr;</div>
+        <div id="right-arrow" class="control-arrow">&rarr;</div>
+    </div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+    <script type="module">
+        import * as THREE from 'three';
+        import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+        import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+
+        let scene, camera, renderer, playerCar;
+        let score = 0, isPaused = false, gameOver = false, gameStarted = false;
+
+        const scoreElement = document.getElementById('score');
+        const gameOverElement = document.getElementById('game-over');
+        const finalScoreElement = document.getElementById('final-score');
+        const startMenu = document.getElementById('start-menu');
+        const pauseMenu = document.getElementById('pause-menu');
+        const startButton = document.getElementById('start-button');
+        const resumeButton = document.getElementById('resume-button');
+        const restartButton = document.getElementById('restart-button');
+
+        const roadWidth = 10;
+        const roadSegmentLength = 100;
+        
+        let mountains = [], coins = [], enemyCars = [];
+        let dividerLines = [];
+        
+        const keys = {};
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x87CEEB);
+            scene.fog = new THREE.Fog(0x87CEEB, 40, 120);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 5, 10);
+            camera.lookAt(0, 0, 0);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            document.body.appendChild(renderer.domElement);
+
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
+            scene.add(ambientLight);
+
+            const sunLight = new THREE.DirectionalLight(0xffffff, 1.0);
+            sunLight.position.set(-20, 30, 10);
+            sunLight.castShadow = true;
+            scene.add(sunLight);
+
+            const groundGeometry = new THREE.PlaneGeometry(500, 500);
+            const groundMaterial = new THREE.MeshStandardMaterial({ color: 0x55aa55 });
+            const ground = new THREE.Mesh(groundGeometry, groundMaterial);
+            ground.rotation.x = -Math.PI / 2;
+            ground.position.y = -0.05;
+            ground.receiveShadow = true;
+            scene.add(ground);
+
+            const roadGeometry = new THREE.PlaneGeometry(roadWidth, 200);
+            const roadMaterial = new THREE.MeshStandardMaterial({ color: 0x666666 });
+            const road = new THREE.Mesh(roadGeometry, roadMaterial);
+            road.rotation.x = -Math.PI / 2;
+            road.receiveShadow = true;
+            scene.add(road);
+
+            const lineMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff });
+            for (let i = 0; i < 20; i++) {
+                const lineGeometry = new THREE.PlaneGeometry(0.2, 2.5);
+                const line = new THREE.Mesh(lineGeometry, lineMaterial);
+                line.rotation.x = -Math.PI / 2;
+                line.position.z = i * 5 - roadSegmentLength / 2;
+                line.position.y = 0.01;
+                dividerLines.push(line);
+                scene.add(line);
+            }
+
+            const footpathGeometry = new THREE.PlaneGeometry(2, 200);
+            const footpathTexture = createFootpathTexture();
+            const footpathMaterial = new THREE.MeshStandardMaterial({ map: footpathTexture });
+            const footpathLeft = new THREE.Mesh(footpathGeometry, footpathMaterial);
+            footpathLeft.rotation.x = -Math.PI / 2;
+            footpathLeft.position.x = -roadWidth / 2 - 1;
+            footpathLeft.position.y = 0.01;
+            scene.add(footpathLeft);
+            const footpathRight = new THREE.Mesh(footpathGeometry, footpathMaterial);
+            footpathRight.rotation.x = -Math.PI / 2;
+            footpathRight.position.x = roadWidth / 2 + 1;
+            footpathRight.position.y = 0.01;
+            scene.add(footpathRight);
+
+            const loader = new GLTFLoader();
+            const dracoLoader = new DRACOLoader();
+            dracoLoader.setDecoderPath('https://www.gstatic.com/draco/v1/decoders/');
+            loader.setDRACOLoader(dracoLoader);
+            
+            loader.load('https://threejs.org/examples/models/gltf/ferrari.glb', function (gltf) {
+                playerCar = gltf.scene;
+                playerCar.scale.set(0.5, 0.5, 0.5);
+                playerCar.position.y = 0.3;
+                playerCar.rotation.y = Math.PI; // Correct rotation to face forward
+                playerCar.traverse(node => { if (node.isMesh) node.castShadow = true; });
+                scene.add(playerCar);
+
+                // Enable the start button only after the car model is loaded
+                startButton.disabled = false;
+                startButton.textContent = 'Start Game';
+            }, undefined, function(error) {
+                console.error('An error happened while loading the car model:', error);
+                startButton.textContent = 'Failed to Load Assets';
+            });
+
+            for (let i = 0; i < 30; i++) createMountain();
+            for (let i = 0; i < 10; i++) createCoin();
+            for (let i = 0; i < 4; i++) createEnemyCar();
+
+            addEventListeners();
+            
+            // Initial render
+            renderer.render(scene, camera);
+        }
+
+        function createFootpathTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 32; canvas.height = 32;
+            const context = canvas.getContext('2d');
+            context.fillStyle = '#c0c0c0'; context.fillRect(0, 0, 32, 32);
+            context.fillStyle = '#e00000'; context.fillRect(0, 0, 16, 16);
+            context.fillStyle = '#e00000'; context.fillRect(16, 16, 16, 16);
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        function createMountain() {
+            const height = Math.random() * 40 + 10;
+            const radius = Math.random() * 20 + 10;
+            const mountainGeometry = new THREE.ConeGeometry(radius, height, 8);
+            const mountainMaterial = new THREE.MeshStandardMaterial({ color: 0x006400 });
+            const mountain = new THREE.Mesh(mountainGeometry, mountainMaterial);
+            
+            const side = Math.random() < 0.5 ? -1 : 1;
+            const margin = 25;
+            mountain.position.x = side * (roadWidth / 2 + margin + Math.random() * 40);
+            mountain.position.z = (Math.random() * -roadSegmentLength * 4);
+            mountain.position.y = height / 2 - 2;
+            
+            mountains.push(mountain);
+            scene.add(mountain);
+        }
+        
+        function createCoin() {
+            const coinGeometry = new THREE.CylinderGeometry(0.5, 0.5, 0.1, 32);
+            const coinMaterial = new THREE.MeshStandardMaterial({ color: 0xFFD700 });
+            const coin = new THREE.Mesh(coinGeometry, coinMaterial);
+            coin.rotation.x = Math.PI / 2;
+            resetObject(coin, 0.5);
+            coins.push(coin);
+            scene.add(coin);
+        }
+
+        function createEnemyCar() {
+            const enemyCarGeometry = new THREE.BoxGeometry(2.0, 1.2, 4.0);
+            const enemyCarMaterial = new THREE.MeshStandardMaterial({ color: 0xffff00 });
+            const enemyCar = new THREE.Mesh(enemyCarGeometry, enemyCarMaterial);
+            enemyCar.castShadow = true;
+            resetObject(enemyCar, 0.6);
+            enemyCars.push(enemyCar);
+            scene.add(enemyCar);
+        }
+
+        function addEventListeners() {
+            document.addEventListener('keydown', (event) => {
+                if (event.code === 'Space' && gameStarted) togglePause();
+                else keys[event.key.toLowerCase()] = true;
+            });
+            document.addEventListener('keyup', (event) => keys[event.key.toLowerCase()] = false);
+
+            startButton.addEventListener('click', startGame);
+            resumeButton.addEventListener('click', togglePause);
+            restartButton.addEventListener('click', resetGame);
+            
+            const leftArrow = document.getElementById('left-arrow');
+            const rightArrow = document.getElementById('right-arrow');
+            leftArrow.addEventListener('touchstart', (e) => { e.preventDefault(); keys['arrowleft'] = true; }, { passive: false });
+            leftArrow.addEventListener('touchend', (e) => { e.preventDefault(); keys['arrowleft'] = false; });
+            rightArrow.addEventListener('touchstart', (e) => { e.preventDefault(); keys['arrowright'] = true; }, { passive: false });
+            rightArrow.addEventListener('touchend', (e) => { e.preventDefault(); keys['arrowright'] = false; });
+
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        function startGame() {
+            if (gameStarted) return;
+            gameStarted = true;
+            startMenu.style.display = 'none';
+            animate();
+        }
+
+        function resetGame() {
+            score = 0;
+            scoreElement.innerText = `Score: ${score}`;
+            gameOver = false;
+            isPaused = false;
+            
+            if (playerCar) playerCar.position.x = 0;
+            
+            coins.forEach(obj => resetObject(obj, 0.5));
+            enemyCars.forEach(obj => resetObject(obj, 0.6));
+            
+            gameOverElement.style.display = 'none';
+            pauseMenu.style.display = 'none';
+            
+            animate();
+        }
+
+        function togglePause() {
+            if (gameOver) return;
+            isPaused = !isPaused;
+            pauseMenu.style.display = isPaused ? 'flex' : 'none';
+            if (!isPaused) animate();
+        }
+
+        function handlePlayerMovement() {
+            if (!playerCar) return;
+            const speed = 0.18;
+            if (keys['arrowleft'] || keys['a']) {
+                if (playerCar.position.x > -roadWidth / 2 + 1.2) playerCar.position.x -= speed;
+            }
+            if (keys['arrowright'] || keys['d']) {
+                if (playerCar.position.x < roadWidth / 2 - 1.2) playerCar.position.x += speed;
+            }
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function resetObject(obj, y = 0.5) {
+            obj.position.x = (Math.random() - 0.5) * (roadWidth - 2.5);
+            obj.position.z = -roadSegmentLength - Math.random() * roadSegmentLength;
+            obj.position.y = y;
+            if (!obj.parent) scene.add(obj);
+        }
+
+        function updateEnvironment(speed) {
+            dividerLines.forEach(line => {
+                line.position.z += speed;
+                if (line.position.z > camera.position.z + 5) {
+                    line.position.z -= roadSegmentLength;
+                }
+            });
+
+            [mountains, coins, enemyCars].forEach(arr => {
+                arr.forEach(obj => {
+                    const objSpeed = arr === enemyCars ? speed * 1.5 : (arr === mountains ? speed * 0.8 : speed);
+                    obj.position.z += objSpeed;
+                    if (obj.position.z > camera.position.z + 20) {
+                        if(arr !== mountains) {
+                           resetObject(obj, obj.position.y);
+                        } else {
+                           obj.position.z = -roadSegmentLength * 4 - Math.random() * 50;
+                        }
+                    }
+                });
+            });
+        }
+
+        function checkCollisions() {
+            if (!playerCar) return;
+            const playerBox = new THREE.Box3().setFromObject(playerCar);
+
+            coins.forEach((coin) => {
+                if (coin.parent) {
+                    const coinBox = new THREE.Box3().setFromObject(coin);
+                    if (playerBox.intersectsBox(coinBox)) {
+                        scene.remove(coin);
+                        score++;
+                        scoreElement.innerText = `Score: ${score}`;
+                        setTimeout(() => resetObject(coin, 0.5), 100);
+                    }
+                }
+            });
+            
+            enemyCars.forEach(enemyCar => {
+                const enemyBox = new THREE.Box3().setFromObject(enemyCar);
+                if (playerBox.intersectsBox(enemyBox)) {
+                    gameOver = true;
+                    finalScoreElement.innerText = `Total Score: ${score}`;
+                    gameOverElement.style.display = 'flex';
+                }
+            });
+        }
+
+        function animate() {
+            if (isPaused || gameOver) return;
+            requestAnimationFrame(animate);
+            const gameSpeed = 0.3;
+            handlePlayerMovement();
+            updateEnvironment(gameSpeed);
+            checkCollisions();
+            renderer.render(scene, camera);
+        }
+
+        init();
+    </script>
+</body>
+</html>
